@@ -8,64 +8,70 @@ on:
     branches: [main]
   workflow_dispatch:
 
-env:
-  UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-  UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-  UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-
 jobs:
+  # Cek dulu apakah repo sudah siap build. Jika belum, build dilewati
+  # (bukan gagal) dan alasannya ditampilkan di ringkasan run.
+  preflight:
+    name: Cek persiapan
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Periksa project dan secrets
+        id: check
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          ready=true
+          if [ ! -f ProjectSettings/ProjectVersion.txt ]; then
+            echo "::warning::ProjectSettings/ProjectVersion.txt tidak ditemukan. Repo harus berisi project Unity lengkap di root (Assets, Packages, ProjectSettings)."
+            echo "- Project Unity belum lengkap di root repo" >> "$GITHUB_STEP_SUMMARY"
+            ready=false
+          fi
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "::warning::Secret UNITY_LICENSE belum diisi (Settings > Secrets and variables > Actions)."
+            echo "- Secret UNITY_LICENSE belum diisi" >> "$GITHUB_STEP_SUMMARY"
+            ready=false
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.targetPlatform }}
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
     runs-on: ubuntu-latest
+    env:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
     strategy:
       fail-fast: false
       matrix:
         targetPlatform:
-          - StandaloneWindows64   # PC
-          - Android               # Android
+          - StandaloneWindows64
+          - Android
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           lfs: true
 
-      - name: Cache Library
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
           path: Library
           key: Library-${{ matrix.targetPlatform }}-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
           restore-keys: |
             Library-${{ matrix.targetPlatform }}-
-            Library-
 
-      # Hemat disk runner untuk build Android
-      - name: Free disk space
-        if: matrix.targetPlatform == 'Android'
-        uses: jlumbroso/free-disk-space@v1.3.1
-        with:
-          tool-cache: false
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: false
-
-      - name: Build
-        uses: game-ci/unity-builder@v4
+      - uses: game-ci/unity-builder@v4
         with:
           targetPlatform: ${{ matrix.targetPlatform }}
           buildName: VoxelWorld
-          versioning: Semantic
-          androidExportType: androidPackage   # APK; ganti androidAppBundle untuk .aab (Play Store)
-          androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_NAME }}
-          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
-          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+          androidExportType: androidPackage
 
-      - name: Upload build
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: VoxelWorld-${{ matrix.targetPlatform }}
           path: build/${{ matrix.targetPlatform }}
           retention-days: 14
-
